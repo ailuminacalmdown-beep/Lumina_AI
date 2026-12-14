@@ -13,6 +13,11 @@ Nom de code de développement : « cognitive engine ». Ce nom n'apparaît nulle
 - **Archive d'actualités** : flux RSS/Atom (France 24, RFI, BBC Afrique, Le Monde, Al Jazeera par défaut), stockés dans la table `news_items`, rafraîchis toutes les 30 minutes tant que le serveur tourne et à la demande si l'archive a plus de 30 minutes. Conservation : 14 jours. Un flux en panne n'arrête pas les autres.
 - **Sources** : l'agent renvoie les sources réellement consultées (titre, site, extrait, page lue ou non) ; l'interface les affiche déjà (« Lu N pages »). La réponse contient aussi une liste `activity` (« Recherche : … », « Lecture : … ») ; elle n'est pas encore affichée.
 
+## Recherche web : il faut une clé
+Sans `TAVILY_API_KEY` ni `SERPER_API_KEY`, Lumina n'a que DuckDuckGo (réponses instantanées, presque vides pour l'actualité) et Wikipédia : elle ne peut pas rechercher sérieusement (jeux vidéo, sorties, actualités). Ordre des fournisseurs : Tavily, Serper (Google), puis DuckDuckGo et Wikipédia. Les deux premiers sont limités par plan (`*_DAILY_WEB`, voir docs/BILLING.md).
+Les sources affichées sont **uniquement celles que la réponse cite** par [n] ; si la réponse n'en cite aucune, aucune source n'est affichée.
+En cas d'échec de l'agent, le journal du serveur indique maintenant le modèle, le code et le message du fournisseur : `[AGENT] <modèle> HTTP 400 (variante 1/3) : …`.
+
 ## Ce qui n'est pas fait (phases suivantes de la fiche de départ)
 | Module | État |
 |---|---|

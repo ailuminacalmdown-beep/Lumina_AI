@@ -600,13 +600,26 @@
     const planTxt = (document.querySelector(".sb-plan") || {}).textContent || "";
 
     const toolsOpen = () => { const pm = $("plusMenu"); if (pm) { pm.classList.add("show"); $("plusBtn").classList.add("open"); } };
-    body.append(tiles,
+    const toolsSection = () => {   // mêmes icônes et mêmes actions que l'ancien menu ; la musique générée est exclue tant qu'elle n'existe pas
+      const wrap = el("div"), grid = el("div", "tools-grid");
+      wrap.appendChild(el("div", "add-sec", "Outils Lumina"));
+      document.querySelectorAll("#plusMenu .pm-item").forEach((it) => {
+        if (["pmMusic", "pmPhoto", "pmGallery", "pmDoc"].includes(it.id)) return;   // déjà couverts par Caméra, Photos, Fichiers
+        const t = el("button", "tool-tile"); t.type = "button";
+        const ic = el("span", "tool-ic"), src = it.querySelector(".pm-ico");
+        if (src) { ic.innerHTML = src.innerHTML; ic.style.background = src.style.background; }
+        t.append(ic, (it.querySelector(".pm-lbl") || {}).textContent || "");
+        t.onclick = () => { close(); setTimeout(() => it.click(), 80); }; grid.appendChild(t);
+      });
+      wrap.appendChild(grid); return wrap;
+    };
+    body.append(tiles, toolsSection(),
       grp(row(ICO('<path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>'), "Changer de projet", projectName(), { accent: true, onclick: go(() => $("navProjects").click()) })),
       grp(row(ICO('<circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>'), "Recherche web", null,
             { toggle: () => CFG.web, flip: () => { CFG.web = !CFG.web; saveCfg("web", CFG.web); applyCfg(); } }),
           row(ICO('<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14M15.54 8.46a5 5 0 0 1 0 7.07"/>'), "Lecture automatique", null,
             { toggle: () => CFG.autoTTS, flip: () => { CFG.autoTTS = !CFG.autoTTS; saveCfg("tts", CFG.autoTTS); applyCfg(); } }),
-          row(ICO('<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94z"/>'), "Outils Lumina", "Graphique, image, musique, vision, gestes", { onclick: go(() => L8tools()) })),
+          row((($("pmGestures") || {}).querySelector && $("pmGestures").querySelector(".pm-tico") ? $("pmGestures").querySelector(".pm-tico").innerHTML : ICO('<path d="M18 11V6a2 2 0 0 0-4 0v5"/>')), "Gestes (expérimental)", null, { onclick: go(() => $("pmGestures").click()) })),
       grp(row(ICO('<circle cx="12" cy="12" r="10"/><polygon points="16.2 7.8 14.1 14.1 7.8 16.2 9.9 9.9 16.2 7.8"/>'), "Explorer", null, { onclick: go(() => $("navExplore").click()) }),
           row(ICO('<line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/>'), "Personnaliser", null, { onclick: go(() => $("navCustom").click()) }),
           row(ICO('<path d="M19 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-2"/><path d="M21 12h-5a2 2 0 0 0 0 4h5z"/>'), "Abonnement", planTxt.replace("Lumina · ", ""), { onclick: go(() => $("navPlans").click()) }),
@@ -656,7 +669,7 @@
     L8sheet("Résultats de recherche", (body) => {
       list.forEach((s, i) => {
         const url = safeUrl(s.href), it = el("div", "src8-item");
-        const top = el("div", "src8-top"); top.append(el("span", "src8-site", s.source || "Web"), el("span", "src8-num", String(i + 1)));
+        const top = el("div", "src8-top"); top.append(el("span", "src8-site", s.source || "Web"), el("span", "src8-num", String(s.n || i + 1)));
         it.append(top, el("div", "src8-title", s.title || s.source || "Source"));
         if (s.snippet) it.append(el("div", "src8-snip", s.snippet));
         if (s.read) it.append(el("div", "src8-read", "Page lue par Lumina"));

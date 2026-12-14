@@ -111,6 +111,44 @@ class AgentTests(unittest.TestCase):
         self.assertEqual(r["content"], "Salut")
 
 
+class CitationTests(unittest.TestCase):
+    def test_seules_les_sources_citees_restent_avec_leur_numero(self):
+        src = [{"title": "A"}, {"title": "B"}, {"title": "C"}, {"title": "D"}]
+        out = E.filter_cited(src, "Selon [2] et [4, 1] ; pas [9]. Voir aussi [3;2].")
+        self.assertEqual([(s["title"], s["n"]) for s in out], [("A", 1), ("B", 2), ("C", 3), ("D", 4)])
+        out = E.filter_cited(src, "Réponse [2].")
+        self.assertEqual([(s["title"], s["n"]) for s in out], [("B", 2)])
+
+    def test_aucune_citation_aucune_source(self):
+        self.assertEqual(E.filter_cited([{"title": "A"}], "Aucune source citée. Un tableau[a] ou x[1a]."), [])
+        self.assertEqual(E.filter_cited([], "[1]"), [])
+
+
+class SpecTests(unittest.TestCase):
+    def test_schemas_sans_required_vide(self):
+        import json
+        for spec in E.TOOL_SPECS:
+            params = spec["function"]["parameters"]
+            self.assertEqual(params["type"], "object")
+            self.assertNotEqual(params.get("required"), [], spec["function"]["name"])
+        json.dumps(E.TOOL_SPECS)
+
+    def test_message_assistant_normalise_et_ids_conserves(self):
+        sent = []
+        def chat_fn(msgs, tools):
+            sent.append(msgs)
+            if tools and not any(m["role"] == "tool" for m in msgs):
+                return {"content": "", "tool_calls": [{"id": "abc", "index": 0, "type": "function", "extra": 1,
+                                                       "function": {"name": "get_datetime", "arguments": ""}}]}
+            return {"content": "ok", "tool_calls": []}
+        E.run_agent(chat_fn, [{"role": "user", "content": "q"}], lambda n, a: ("L", "r"))
+        final = sent[-1]
+        asst = [m for m in final if m["role"] == "assistant"][0]
+        self.assertNotIn("content", asst)
+        self.assertEqual(asst["tool_calls"], [{"id": "abc", "type": "function", "function": {"name": "get_datetime", "arguments": "{}"}}])
+        self.assertEqual([m for m in final if m["role"] == "tool"][0]["tool_call_id"], "abc")
+
+
 class NewsTests(unittest.TestCase):
     def test_parse_rss_et_atom(self):
         a = E.parse_feed(RSS)

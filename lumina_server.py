@@ -105,6 +105,7 @@ PLAN_LIMITS = {
 PLAN_PRICE_EUR = {"pro": _env_int("PRICE_PRO_EUR", 6), "max": _env_int("PRICE_MAX_EUR", 15)}
 PRIME_UNITS = 3
 TAVILY_API_KEY = os.environ.get("TAVILY_API_KEY", "").strip()
+SERPER_API_KEY = os.environ.get("SERPER_API_KEY", "").strip()   # résultats Google via Serper (secours)
 GROQ_STT_URL = "https://api.groq.com/openai/v1/audio/transcriptions"
 GROQ_STT_MODEL = os.environ.get("GROQ_STT_MODEL", "whisper-large-v3-turbo").strip()
 APP_VERSION = "7.0"
@@ -181,6 +182,7 @@ RÈGLES D'UTILISATION DES OUTILS :
 - Tu n'as accès qu'aux outils explicitement listés dans cette conversation ; sinon tu n'en as aucun.
 - N'écris jamais de balises <function_calls>, <invoke> ou <parameter>.
 - Ne prétends jamais avoir effectué une recherche, ouvert une page ou lancé une action sans résultat d'outil visible dans cette conversation. Si tu n'as pas pu vérifier, dis-le.
+- Ne dis jamais qu'un produit, un jeu, un événement ou une personne « n'est pas encore sorti », « n'existe pas » ou « date de telle année » à partir de ta seule mémoire : ta mémoire est ancienne. Vérifie avec un outil, ou dis clairement que tu ne peux pas vérifier.
 
 DEMANDES COMPLEXES :
 - Avant de répondre à une demande en plusieurs parties, identifie chaque sous-demande et chaque contrainte (format, longueur, langue, ton, public). Traite-les toutes, dans l'ordre demandé, sans en oublier.
@@ -1901,20 +1903,63 @@ def search_tavily(query):
         return []
 
 
+def search_serper(query):
+    """Résultats Google via Serper (clé SERPER_API_KEY). Retourne [] en cas d'échec."""
+    if not SERPER_API_KEY:
+        return []
+    try:
+        r = requests.post("https://google.serper.dev/search", headers={"X-API-KEY": SERPER_API_KEY, "Content-Type": "application/json"},
+                          json={"q": query[:300], "num": 5, "hl": "fr"}, timeout=10)
+        if r.status_code != 200:
+            print(f"[WEB] Serper HTTP {r.status_code}")
+            return []
+        out = []
+        for it in (r.json().get("organic") or [])[:5]:
+            href = it.get("link") or ""
+            host = (urlparse(href).hostname or "").removeprefix("www.")
+            out.append({"title": (it.get("title") or host)[:140], "body": it.get("snippet") or "", "href": href, "source": host or "Web"})
+        return out
+    except Exception as e:
+        print(f"[WEB] Serper indisponible : {type(e).__name__}")
+        return []
+
+
+def search_wiki_api(query, lang="fr"):
+    """Recherche plein texte Wikipédia (gratuite). Utilisée en dernier recours."""
+    try:
+        r = requests.get(f"https://{lang}.wikipedia.org/w/api.php",
+                         params={"action": "query", "list": "search", "srsearch": query[:200], "format": "json", "srlimit": 3, "utf8": 1},
+                         headers={"User-Agent": "Lumina/8"}, timeout=8)
+        if r.status_code != 200:
+            return []
+        out = []
+        for it in (r.json().get("query", {}).get("search") or [])[:3]:
+            title = it.get("title") or ""
+            out.append({"title": title, "body": re.sub(r"<[^>]+>", "", it.get("snippet") or ""),
+                        "href": f"https://{lang}.wikipedia.org/wiki/" + requests.utils.quote(title.replace(" ", "_")), "source": f"{lang}.wikipedia.org"})
+        return out
+    except Exception:
+        return []
+
+
 def search_for_chat(db, user_id, query):
-    """Fournisseur de recherche (dans la limite quotidienne du plan), sinon DuckDuckGo/Wikipédia."""
+    """Fournisseurs dans l'ordre : Tavily, Serper (dans la limite quotidienne du plan), puis DuckDuckGo/Wikipédia."""
     plan, _ = get_plan(db, user_id)
     lim = plan_limits(plan)["web"]
     results = []
-    if TAVILY_API_KEY and (not lim or usage_today(db, user_id)["web"] < lim):
-        results = search_tavily(query)
-        if results:
-            usage_add(db, user_id, "web", 1)
+    if (TAVILY_API_KEY or SERPER_API_KEY) and (not lim or usage_today(db, user_id)["web"] < lim):
+        for provider in (search_tavily, search_serper):
+            results = provider(query)
+            if results:
+                usage_add(db, user_id, "web", 1)
+                break
     if not results:
         results = multi_search(query)
         for r in results:
             host = (urlparse(r.get("href") or "").hostname or "").removeprefix("www.")
             r["source"] = host or r.get("source") or "Web"
+        if len(results) < 2:
+            results = (results + search_wiki_api(query))[:5]
     return results
 
 
@@ -2014,7 +2059,9 @@ def make_agent_chat(temperature):
                     base["tools"] = tools
                     base["tool_choice"] = "auto"
                 variants = [dict(base, **reasoning_settings(model, "web")), base]
-                for payload in variants:
+                if tools:
+                    variants.append({k: v for k, v in base.items() if k != "tool_choice"})
+                for vi, payload in enumerate(variants):
                     if time.time() > t_cap:
                         raise engine.EngineUnavailable("délai dépassé")
                     try:
@@ -2027,9 +2074,14 @@ def make_agent_chat(temperature):
                         msg = ((r.json().get("choices") or [{}])[0]).get("message") or {}
                         return {"content": (msg.get("content") or "").strip(), "tool_calls": msg.get("tool_calls") or [],
                                 "reasoning": (msg.get("reasoning") or "").strip() or None, "model": model}
+                    try:
+                        detail = str((r.json().get("error") or {}).get("message") or "")[:220]
+                    except Exception:
+                        detail = ""
                     last = f"HTTP {r.status_code}"
-                    if r.status_code == 400 and payload is variants[0]:
-                        continue      # on retente sans les réglages de raisonnement
+                    print(f"[AGENT] {model} HTTP {r.status_code} (variante {vi + 1}/{len(variants)}) : {detail}")
+                    if r.status_code == 400:
+                        continue      # on retente avec des réglages plus simples
                     break
         print(f"[AGENT] indisponible ({last})")
         raise engine.EngineUnavailable(last)
@@ -2914,6 +2966,7 @@ def chat():
             print(f"[QUOTA] ajustement impossible : {_safe_err(e)}")
 
     reponse = engine.strip_tool_markup(result["content"])
+    sources = engine.filter_cited(sources, reponse)   # on n'affiche que ce que la réponse cite vraiment
 
     # ──────────────────────────────────────────────────────────────────────
     # SUCCÈS

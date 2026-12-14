@@ -180,3 +180,7 @@ html body .atext code,html body .atext pre,html body .atext pre code{font-family
 .tool-tile:active{background:var(--surface-hover)}
 .tool-ic{width:42px;height:42px;border-radius:12px;display:flex;align-items:center;justify-content:center}
 .tool-ic svg{width:20px;height:20px}
+
+/* ── (+) : les blocs ne se compressent plus (c'était ce qui coupait « Changer de projet » et masquait des lignes) ── */
+.add-body>*{flex-shrink:0}
+.add-sec{padding:6px 6px 2px;font-size:13px;font-weight:600;color:var(--text-tertiary)}

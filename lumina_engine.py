@@ -75,7 +75,7 @@ TOOL_SPECS = [
     {"type": "function", "function": {
         "name": "get_datetime",
         "description": "Donne la date, l'heure et l'année réelles. À utiliser pour toute question dépendant de la date.",
-        "parameters": {"type": "object", "properties": {}, "required": []}}},
+        "parameters": {"type": "object", "properties": {}}}},
     {"type": "function", "function": {
         "name": "web_search",
         "description": "Recherche sur le web (informations récentes, vérifications, personnes, lieux, œuvres, musique, sport...). "
@@ -87,10 +87,11 @@ TOOL_SPECS = [
         "parameters": {"type": "object", "properties": {"url": {"type": "string", "description": "Adresse http(s) complète"}}, "required": ["url"]}}},
     {"type": "function", "function": {
         "name": "recent_news",
-        "description": "Consulte l'archive d'actualités récentes (mise à jour automatiquement). Sans sujet, renvoie les dernières nouvelles.",
+        "description": "Consulte l'archive d'actualités générales récentes (journaux, mise à jour automatiquement). "
+                       "Pour un sujet précis (jeu vidéo, personne, produit, événement), utilise web_search à la place.",
         "parameters": {"type": "object", "properties": {
             "topic": {"type": "string", "description": "Sujet ou mots-clés (facultatif)"},
-            "hours": {"type": "integer", "description": "Fenêtre en heures, 1 à 336 (facultatif)"}}, "required": []}}},
+            "hours": {"type": "integer", "description": "Fenêtre en heures, 1 à 336 (facultatif)"}}}}},
 ]
 
 AGENT_PROMPT = (
@@ -127,7 +128,14 @@ def run_agent(chat_fn, messages, tool_impl, max_steps=4, max_tool_calls=6, deadl
                 return {"content": content, "reasoning": resp.get("reasoning"), "activity": activity,
                         "tools_used": used, "model": resp.get("model")}
             raise EngineUnavailable("réponse vide")
-        msgs.append({"role": "assistant", "content": resp.get("content") or "", "tool_calls": calls})
+        clean = [{"id": c.get("id") or f"call_{step}_{i}", "type": "function",
+                  "function": {"name": (c.get("function") or {}).get("name") or "",
+                               "arguments": (c.get("function") or {}).get("arguments") or "{}"}}
+                 for i, c in enumerate(calls)]
+        amsg = {"role": "assistant", "tool_calls": clean}
+        if resp.get("content"):
+            amsg["content"] = resp["content"]
+        msgs.append(amsg)
         for call in calls[:3]:
             fn = call.get("function") or {}
             name = fn.get("name") or ""
@@ -143,7 +151,7 @@ def run_agent(chat_fn, messages, tool_impl, max_steps=4, max_tool_calls=6, deadl
                 label, out = tool_impl(name, args)
                 used += 1
             activity.append(label)
-            msgs.append({"role": "tool", "tool_call_id": call.get("id") or f"call_{step}", "content": str(out)[:6000]})
+            msgs.append({"role": "tool", "tool_call_id": clean[calls.index(call)]["id"], "content": str(out)[:6000]})
     raise EngineUnavailable("trop d'étapes")
 
 
@@ -257,3 +265,21 @@ def news_query(db, topic="", hours=72, limit=8, now=None):
     sql += " ORDER BY published_at DESC LIMIT ?"
     params.append(int(limit))
     return [dict(r) for r in db.execute(sql, tuple(params)).fetchall()]
+
+
+# ─────────────────────────── sources réellement citées ───────────────────────────
+
+_CITE_RE = re.compile(r"\[(\d{1,3}(?:\s*[,;]\s*\d{1,3})*)\]")
+
+
+def cited_indices(text):
+    out = set()
+    for grp in _CITE_RE.findall(text or ""):
+        out.update(int(n) for n in re.split(r"[,;]", grp))
+    return out
+
+
+def filter_cited(sources, text):
+    """Ne garde que les sources que la réponse cite par [n]. Chacune garde son numéro d'origine dans « n »."""
+    idx = cited_indices(text)
+    return [dict(s0, n=i) for i, s0 in enumerate(sources, 1) if i in idx]
